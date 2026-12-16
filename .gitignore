@@ -1,3 +1,5 @@
 kv-server
 kv-client
 *.log
+data/
+raft_state_*.json*

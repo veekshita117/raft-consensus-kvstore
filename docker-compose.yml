@@ -4,9 +4,11 @@ services:
   node1:
     build: .
     container_name: node1
-    command: ["--id", "1", "--port", "8001", "--peers", "2:node2:8002,3:node3:8003"]
+    command: ["--id", "1", "--port", "8001", "--peers", "2:node2:8002,3:node3:8003", "--data-dir", "/data"]
     ports:
       - "8001:8001"
+    volumes:
+      - node1-data:/data
     networks:
       - raft-net
     restart: always
@@ -14,9 +16,11 @@ services:
   node2:
     build: .
     container_name: node2
-    command: ["--id", "2", "--port", "8002", "--peers", "1:node1:8001,3:node3:8003"]
+    command: ["--id", "2", "--port", "8002", "--peers", "1:node1:8001,3:node3:8003", "--data-dir", "/data"]
     ports:
       - "8002:8002"
+    volumes:
+      - node2-data:/data
     networks:
       - raft-net
     restart: always
@@ -24,12 +28,19 @@ services:
   node3:
     build: .
     container_name: node3
-    command: ["--id", "3", "--port", "8003", "--peers", "1:node1:8001,2:node2:8002"]
+    command: ["--id", "3", "--port", "8003", "--peers", "1:node1:8001,2:node2:8002", "--data-dir", "/data"]
     ports:
       - "8003:8003"
+    volumes:
+      - node3-data:/data
     networks:
       - raft-net
     restart: always
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
 
 networks:
   raft-net:
