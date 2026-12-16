@@ -1,6 +1,6 @@
 # Distributed Raft Consensus Key-Value Store
 
-A production-grade, distributed, consensus-based key-value store implemented in Go using gRPC. This system features leader elections, client request forwarding proxies, and replicated log consensus built from scratch in accordance with the core Raft specification, enhanced with production-ready optimizations.
+A distributed, consensus-based key-value store implemented in Go using gRPC. It implements Raft leader election, replicated logs, an append-only CRC32-checksummed write-ahead log (WAL), snapshots with log compaction (`InstallSnapshot`), client deduplication and retry, ReadIndex linearizable reads, and Prometheus metrics.
 
 ---
 
@@ -8,23 +8,23 @@ A production-grade, distributed, consensus-based key-value store implemented in 
 
 ```text
                       +-------------------+
-                      |    Client CLI     |
+                      |    Client CLI     | (Client ID + SeqNum + Retry/Backoff)
                       +-------------------+
                                 |
                (Forward request if sent to follower)
                                 |
                                 v
                       +-------------------+
-                      |   Follower Proxy  | (Transparent Read/Write Routing)
+                      |   Follower Proxy  | (Read/Write Forwarding)
                       +-------------------+
                                 |
                                 | (gRPC Forward)
                                 v
                       +-------------------+
-                      |      Leader       | (Raft Leader State Machine)
+                      |      Leader       | (Raft State Machine + ReadIndex)
                       +-------------------+
                          /             \
-       (Replicate Log)  /               \  (Replicate Log)
+       (Chunked WAL)    /               \  (Chunked WAL / InstallSnapshot)
                        v                 v
             +------------+             +------------+
             | Follower 1 |             | Follower 2 |
@@ -33,58 +33,48 @@ A production-grade, distributed, consensus-based key-value store implemented in 
     (Apply Commit)|            (Apply Commit)|
                   v                          v
             +------------+             +------------+
-            |  KV Store  |             |  KV Store  | (Thread-Safe In-Memory)
+            |  KV Store  |             |  KV Store  | (In-Memory State Machine)
             +------------+             +------------+
 ```
 
 ### **Component Details**
 
-1. **Client CLI**: Connects to any cluster node to perform read (`GET`) and write (`PUT`, `DELETE`) operations.
-2. **Transparent Forwarding Proxy**: Follower nodes intercept all mutations (`PUT`, `DELETE`) and read (`GET`) requests, forwarding them transparently via gRPC to the active leader, preventing dirty reads and enforcing strict linearizability.
-3. **Consensus Engine**: Drives state changes between Follower, Candidate, and Leader roles with randomized election timeouts (150ms–300ms) monitored by a highly precise 10ms ticker to eliminate drift.
-4. **Dynamic Quorum & Log Commit**: Supports arbitrary odd or even cluster configurations. Commits logs only when replicated to a dynamic majority of nodes.
-5. **Crash-Safe Persistence**: Synchronously flushes critical server state variables to disk to prevent safety violations (such as double-voting) across node restarts.
-6. **Fast Log Catch-Up Recovery**: Leaders bypass mismatched follower log sequences in a single round-trip using conflict term and index indicators, rather than step-by-step backtracking.
+1. **Retrying Idempotent Client (`kvclient` & `client`)**: Tags writes (`Put`, `Delete`) with a client ID and monotonic sequence number, and retries across cluster endpoints (`--addrs`) with exponential backoff across leader changes. Only one write may be in flight per `kvclient.Client` at a time (enforced by holding a write mutex across sequence allocation and retries so out-of-order retries cannot be overtaken and deduplicated by newer writes).
+2. **Follower Forwarding**: Followers forward client `PUT`, `DELETE`, and `GET` requests to the known leader over gRPC.
+3. **Consensus Engine**: Drives transitions between Follower, Candidate, and Leader roles with randomized election timeouts (`150ms–300ms`), a `10ms` election ticker, `50ms` leader heartbeats, and `150ms` Raft RPC timeouts. Election timers reset when granting a vote, hearing from the current leader, starting an election, or when a leader steps down.
+4. **Chunked Replication & Catch-Up**: `AppendEntries` batches are capped at 64 entries and 64 KiB payload size, and leaders continue sending consecutive batches until followers catch up (or switch to `InstallSnapshot` when a follower falls behind `lastIncludedIndex`).
+5. **Safe Writes & Idempotency**: `Put` and `Delete` return success only after the log entry is applied in the term it was proposed, while respecting context deadlines and cancellation. `applyEntry` tracks `clientLastSeq` per `clientId` so retried writes apply at most once, including across restarts and snapshots.
+6. **Linearizable Reads (`ReadIndex`)**: A newly elected leader appends a no-op entry in its term (ignored by `applyEntry`). `Get` waits for a commit in the current term, records `commitIndex`, confirms leadership with a majority heartbeat round, waits until `lastApplied >= readIndex`, and reads from `KVStore`. Partitioned leaders return an error instead of stale data.
+7. **WAL & Snapshots**: `currentTerm` and `votedFor` are persisted atomically to `raft_state_<id>.json`, log entries are written to an append-only CRC32-checksummed WAL (`raft_wal_<id>.log`) with torn-tail recovery and conflict truncation, and snapshots (`raft_snap_<id>.json`) compact applied log prefixes once `--snapshot-threshold` entries accumulate.
+8. **Observability**: Optional HTTP `/metrics` endpoint (`--metrics-addr`) exposing Prometheus metrics (`raft_term`, `raft_role`, `raft_commit_index`, `raft_elections_total`, `raft_request_duration_seconds`, and `raft_replication_lag_entries`).
 
 ---
 
 ## **System Specifications**
 
-### **Protocol Rules & Constraints**
-- **Runtime**: Go (Golang) with clean, concurrent-safe logic and full synchronization structures.
-- **Communication Layer**: Protobuf and gRPC interfaces for cluster-wide Consensus and Key-Value services.
-- **Topographical Flexibility**: Supports arbitrary cluster configurations. Local environments default to 3 nodes bound on TCP loopbacks (ports `8001`, `8002`, `8003`).
+### **Protocol & Configuration**
+- **Runtime**: Go (`go.mod` targets Go 1.26.0).
+- **Communication Layer**: Protobuf and gRPC interfaces (`KVStore` and `RaftService` in [pb/kv.proto](pb/kv.proto)).
+- **Cluster Configuration**: Static peer list supplied via `--peers`, storage directory via `--data-dir`, compaction threshold via `--snapshot-threshold` (default `500`), and optional Prometheus endpoint via `--metrics-addr`.
 
-### **Core State Variables (Per-Node)**
-- `currentTerm`: Current term number (persisted, initialized to `0`).
-- `votedFor`: Candidate identifier that received a vote in this term (persisted, defaults to `-1`).
-- `log[]`: Log entries containing state machine mutation commands and term metadata.
-- `commitIndex`: Index of the highest log entry known to be committed.
-- `lastApplied`: Index of the highest log entry applied to the state machine.
-- `role`: Role identifier (`Follower`, `Candidate`, or `Leader`).
-
-### **Robust Implementation Specifications**
-- **Linearizable Follower Reads**: Follower nodes intercept `GET` operations and forward them via gRPC to the active leader. The leader serves the read from its local state machine, ensuring stale follower engines never return dirty data.
-- **Lightweight State Persistence**: Every time `currentTerm` or `votedFor` changes, the server synchronously flushes a JSON payload to a dedicated local file `raft_state_[id].json`. During node boot initialization, this state is restored prior to starting listeners to maintain Raft safety guarantees.
-- **Dynamic Quorum Calculations**: Replaces hardcoded majority checks. Dynamic quorum size is determined as:
-  $$\text{quorum} = \frac{\text{len(peers)} + 1}{2} + 1$$
-  During commit log updates, matches are sorted ascending, and the median index matched by a quorum is selected using `N := matches[len(matches)-quorum]`.
-- **Fast-Log Catch-Up Backoff**: When a follower rejects an `AppendEntries` request:
-  - If its log is too short, it returns `ConflictTerm = -1` and `ConflictIndex = len(log)`.
-  - If a term mismatch occurs, it returns `ConflictTerm` of the mismatched entry and the first index it stores for that term.
-  - The leader evaluates this feedback and immediately moves the peer's `nextIndex` back to bypass the entire mismatched block in one round-trip.
+### **Persistence Guarantees**
+- **Metadata (`raft_state_<id>.json`)**: Atomically written (`temp -> fsync -> rename -> dir fsync`) whenever `currentTerm` or `votedFor` changes.
+- **Write-Ahead Log (`raft_wal_<id>.log`)**: Append-only length-prefixed binary records protected by IEEE CRC32 checksums and `fsync`ed before acknowledging RPCs or counting new leader entries. Conflict truncation truncates the WAL in place and `fsync`s; torn final records from mid-write crashes are truncated on startup, while mid-file corruption causes startup to exit with an error.
+- **Snapshots (`raft_snap_<id>.json`)**: Stores `lastIncludedIndex`, `lastIncludedTerm`, serialized `KVStore` + `clientLastSeq`, and a CRC32 checksum atomically before compacting the WAL.
 
 ---
 
 ## **Directory Structure**
 
 ```text
-├── client/            # CLI client tool for key-value queries and mutations
-├── pb/                # Protobuf API definitions and compiled gRPC code stubs
-├── server/            # Core Raft state machine and gRPC server engine
-├── store/             # Thread-safe in-memory key-value database engine
-├── Dockerfile         # Multi-stage container builder
-└── docker-compose.yml # 3-node container deployment orchestrator
+├── .github/workflows/ci.yml # GitHub Actions CI (build, vet, race tests)
+├── client/                  # CLI client binary
+├── kvclient/                # Retrying client library (client ID, seq num, backoff)
+├── pb/                      # Protobuf API definitions and generated gRPC code
+├── server/                  # Raft server, WAL/snapshot storage, metrics, and tests
+├── store/                   # Thread-safe in-memory key-value engine
+├── Dockerfile               # Multi-stage container builder
+└── docker-compose.yml       # 3-node container deployment with per-node volumes
 ```
 
 ---
@@ -92,107 +82,159 @@ A production-grade, distributed, consensus-based key-value store implemented in 
 ## **Quickstart**
 
 ### **Prerequisites**
-- Go 1.22+
-- Docker Engine & Docker Compose V2
+- Go 1.26+
+- Docker Engine & Docker Compose V2 (for containerized runs)
 
 ### **Method 1: Local Native Launch**
 
 1. **Build the server and client binaries**:
    ```bash
-   go build -o kv-server ./server/main.go
-   go build -o kv-client ./client/main.go
+   go build -o kv-server ./server
+   go build -o kv-client ./client
    ```
 
 2. **Start the 3 local nodes in separate terminal windows**:
    - **Terminal 1**:
      ```bash
-     ./kv-server --id 1 --port 8001 --peers "2:localhost:8002,3:localhost:8003"
+     ./kv-server --id 1 --port 8001 --peers "2:localhost:8002,3:localhost:8003" --data-dir ./data/node1 --metrics-addr :9101
      ```
    - **Terminal 2**:
      ```bash
-     ./kv-server --id 2 --port 8002 --peers "1:localhost:8001,3:localhost:8003"
+     ./kv-server --id 2 --port 8002 --peers "1:localhost:8001,3:localhost:8003" --data-dir ./data/node2 --metrics-addr :9102
      ```
    - **Terminal 3**:
      ```bash
-     ./kv-server --id 3 --port 8003 --peers "1:localhost:8001,2:localhost:8002"
+     ./kv-server --id 3 --port 8003 --peers "1:localhost:8001,2:localhost:8002" --data-dir ./data/node3 --metrics-addr :9103
      ```
 
-3. **Verify the cluster using the client**:
-   - Write to a cluster node:
-     ```bash
-     ./kv-client --addr localhost:8002 put raftKey raftValue
-     ```
-   - Retrieve the value (proxied to the leader, ensuring consistency):
-     ```bash
-     ./kv-client --addr localhost:8001 get raftKey
-     ```
+3. **Run client operations against the cluster**:
+   ```bash
+   ./kv-client --addrs localhost:8001,localhost:8002,localhost:8003 put testKey testValue
+   ./kv-client --addrs localhost:8001,localhost:8002,localhost:8003 get testKey
+   ./kv-client --addrs localhost:8001,localhost:8002,localhost:8003 delete testKey
+   ./kv-client --addrs localhost:8001,localhost:8002,localhost:8003 get testKey
+   ```
 
 ### **Method 2: Docker Compose Orchestration**
 
-1. **Start the containerized cluster**:
+1. **Start the containerized cluster** (each node persists state to its own named volume mounted at `/data`):
    ```bash
    docker compose up --build
    ```
 
-2. **Execute client requests against the network**:
+2. **Execute client requests against the cluster**:
    ```bash
    ./kv-client --addr localhost:8001 put dockerKey dockerValue
    ./kv-client --addr localhost:8003 get dockerKey
    ```
 
+### **Running Tests and Benchmarks**
+
+```bash
+go build ./...
+go vet ./...
+go test -race -count=20 ./...
+go test -run='^$' -bench=BenchmarkClusterThroughputAndLatency -benchtime=2s ./server
+```
+
 ---
 
-## **Verification Logs**
+## **Verification & Measured Benchmark**
 
-### **1. Leader Election (Term 233)**
-The candidate starts an election, increments its term to 233, writes its state to disk, and gathers votes to establish leadership.
+### **Automated Test Coverage**
+- 3-node in-process `bufconn` cluster tests with temporary data directories (`go test -race -count=20 ./...`) covering single leader per term, write replication, leader failover without data loss, full cluster restart, partitioned old leader rejection, crash recovery with torn WAL tail truncation, catching up a follower 1000 entries behind, snapshot compaction and `InstallSnapshot`, duplicate write deduplication across restarts and snapshots, client failover retries, Prometheus `/metrics`, and Porcupine linearizability checking under random partitions and restarts (`TestCluster_ChaosLinearizability`).
 
-```log
-2026/06/16 22:05:10 [Node 1] Started election for Term 233
-2026/06/16 22:05:10 [Node 1] Received vote from Peer 2, total votes: 2
-2026/06/16 22:05:10 [Node 1] Became Leader for Term 233!
+### **Benchmark Results**
+- **Machine**: `Linux 7.0.0-42-generic x86_64`, `AMD Ryzen 5 7530U with Radeon Graphics` (6 cores / 12 threads), `go version go1.27.4 linux/amd64`
+- **Cluster Setup**: 3-node in-process `bufconn` cluster, per-node `t.TempDir()` WAL + snapshot persistence (`fsync` per WAL append), single sequential `kvclient.Client`, `-benchtime=2s`
+- **Command**: `go test -run='^$' -bench=BenchmarkClusterThroughputAndLatency -benchtime=2s ./server`
+
+```text
+BenchmarkClusterThroughputAndLatency/Put-12                 805           2975941 ns/op         336.0 ops/s          2.853 p50_ms          4.541 p99_ms
+BenchmarkClusterThroughputAndLatency/Get-12                9592            216635 ns/op        4616 ops/s            0.2090 p50_ms         0.3570 p99_ms
+BenchmarkClusterThroughputAndLatency/Mixed50_50-12         1512           1627069 ns/op         614.6 ops/s          2.503 p50_ms          4.109 p99_ms
 ```
 
-### **2. Client Read/Write Routing & Log Replication**
+---
 
-**Client Command Execution:**
-```bash
+## **Observed Run Logs**
+
+Captured verbatim from a local 3-node run (`--id 1..3`, ports `8001..8003`, separate temporary `--data-dir` directories):
+
+### **Client Output**
+```text
 $ ./kv-client --addr localhost:8003 put testKey testValue
-Put Success: true, Message: Key successfully replicated and committed
-```
-
-**Node 3 Logs (Follower):**
-```log
-2026/06/16 22:05:40 [Node 3] Forwarding Put request to Leader 1
-```
-
-**Node 1 Logs (Leader):**
-```log
-2026/06/16 22:05:40 [Node 1] Leader appended PUT at log index 12. Key: "testKey"
-2026/06/16 22:05:40 [Node 1] Leader updated commitIndex from 11 to 12
-2026/06/16 22:05:40 [Node 1] Applied PUT key: "testKey", value: "testValue" at log index 12
-```
-
-**Client Read Consistency Verification (GET Query):**
-```bash
+Put Success: true, Message: Key successfully replicated and applied
 $ ./kv-client --addr localhost:8002 get testKey
-Get Success: true, Value: testValue, Message: Key found
+Get Found: true, Value: testValue
+$ ./kv-client --addr localhost:8002 delete testKey
+Delete Success: true, Message: Key successfully replicated and applied
+$ ./kv-client --addr localhost:8001 get testKey
+Get Found: false, Message: Key not found
 ```
 
-**Node 2 Logs (Follower):**
+### **Node 1 Logs (Follower Forwarding `Get`)**
 ```log
-2026/06/16 22:05:48 [Node 2] Forwarding Get request to Leader 1
+2026/12/17 02:00:34 [Node 1] Restored state from disk: currentTerm=0, votedFor=-1, lastIncludedIndex=0, logLen=1
+2026/12/17 02:00:34 [Node 1] Connecting to Peer 2 at localhost:8002
+2026/12/17 02:00:34 [Node 1] Connecting to Peer 3 at localhost:8003
+2026/12/17 02:00:34 [Node 1] gRPC Server listening on :8001...
+2026/12/17 02:00:34 [Node 1] Received RequestVote from Candidate 3 for Term 1. Local Term: 0, votedFor: -1
+2026/12/17 02:00:34 [Node 1] Stepping down to Follower. Term: 0 -> 1
+2026/12/17 02:00:34 [Node 1] Granted vote to Candidate 3 for Term 1
+2026/12/17 02:00:34 [Node 1] Follower updated commitIndex from 0 to 1
+2026/12/17 02:00:35 [Node 1] Follower updated commitIndex from 1 to 2
+2026/12/17 02:00:35 [Node 1] Applied PUT key: "testKey", value: "testValue" at log index 2
+2026/12/17 02:00:35 [Node 1] Forwarding Get request to Leader 3
 ```
-## Known Limitations & Future Scope
 
-### 1. Log Compaction & Snapshotting (Raft §7)
-* **Limitation**: Logs grow unboundedly in memory. A restarted or heavily lagging node must replay the entire log history entry-by-entry from the leader to catch up.
-* **Future Scope**: Implement checkpoint snapshotting to periodically serialize the KV-store state to disk and truncate old logs, enabling instant state transfers.
+### **Node 2 Logs (Follower Forwarding `Get` and `Delete`)**
+```log
+2026/12/17 02:00:34 [Node 2] Restored state from disk: currentTerm=0, votedFor=-1, lastIncludedIndex=0, logLen=1
+2026/12/17 02:00:34 [Node 2] Connecting to Peer 3 at localhost:8003
+2026/12/17 02:00:34 [Node 2] Connecting to Peer 1 at localhost:8001
+2026/12/17 02:00:34 [Node 2] gRPC Server listening on :8002...
+2026/12/17 02:00:34 [Node 2] Received RequestVote from Candidate 3 for Term 1. Local Term: 0, votedFor: -1
+2026/12/17 02:00:34 [Node 2] Stepping down to Follower. Term: 0 -> 1
+2026/12/17 02:00:34 [Node 2] Granted vote to Candidate 3 for Term 1
+2026/12/17 02:00:34 [Node 2] Follower updated commitIndex from 0 to 1
+2026/12/17 02:00:35 [Node 2] Follower updated commitIndex from 1 to 2
+2026/12/17 02:00:35 [Node 2] Applied PUT key: "testKey", value: "testValue" at log index 2
+2026/12/17 02:00:35 [Node 2] Forwarding Get request to Leader 3
+2026/12/17 02:00:35 [Node 2] Forwarding Delete request to Leader 3
+```
 
-### 2. Startup Initialization Safety
-* **Limitation**: The disk-restore function (`readPersistedState`) reads the JSON state file on startup without holding the mutex lock. It is safe during sequential bootstrap before listeners start, but introduces a latent data race if refactored into runtime logic later.
-* **Future Scope**: Wrap the initialization sequence inside explicit lock/unlock blocks to ensure absolute, future-proof thread safety.
+### **Node 3 Logs (Elected Leader in Term 1)**
+```log
+2026/12/17 02:00:34 [Node 3] Restored state from disk: currentTerm=0, votedFor=-1, lastIncludedIndex=0, logLen=1
+2026/12/17 02:00:34 [Node 3] Connecting to Peer 1 at localhost:8001
+2026/12/17 02:00:34 [Node 3] Connecting to Peer 2 at localhost:8002
+2026/12/17 02:00:34 [Node 3] gRPC Server listening on :8003...
+2026/12/17 02:00:34 [Node 3] Started election for Term 1
+2026/12/17 02:00:34 [Node 3] Received vote from Peer 1, total votes: 2
+2026/12/17 02:00:34 [Node 3] Became Leader for Term 1!
+2026/12/17 02:00:34 [Node 3] Leader updated commitIndex from 0 to 1
+2026/12/17 02:00:35 [Node 3] Leader appended PUT at log index 2. Key: "testKey"
+2026/12/17 02:00:35 [Node 3] Leader updated commitIndex from 1 to 2
+2026/12/17 02:00:35 [Node 3] Applied PUT key: "testKey", value: "testValue" at log index 2
+2026/12/17 02:00:35 [Node 3] Get key: "testKey"
+2026/12/17 02:00:35 [Node 3] Leader appended DELETE at log index 3. Key: "testKey"
+2026/12/17 02:00:35 [Node 3] Leader updated commitIndex from 2 to 3
+2026/12/17 02:00:35 [Node 3] Applied DELETE key: "testKey" at log index 3
+2026/12/17 02:00:35 [Node 3] Get key: "testKey"
+```
 
-### 3. Static Cluster Membership (Raft §6)
-* **Limitation**: The cluster configuration is static, requiring fixed peer network configurations at boot. Adding or removing nodes dynamically without cluster downtime is unsupported.
-* **Future Scope**: Implement Raft joint consensus to allow dynamic, online cluster resizing and membership changes.
+---
+
+## **Known Limitations & Future Scope**
+
+1. **Single-RPC `InstallSnapshot` Transfer**:
+   `InstallSnapshot` sends the full snapshot byte payload in one unary gRPC message rather than streaming/chunking by offset, so very large state snapshots are bounded by gRPC's max message size.
+2. **Unbounded Client Deduplication Table**:
+   `clientLastSeq` retains the highest `seqNum` for every `clientId` seen (persisted in snapshots) without TTL eviction.
+3. **In-Memory State Machine Rebuilt After Snapshot**:
+   `KVStore` resides in memory; on restart, it loads the latest snapshot and replays any committed WAL suffix once a leader commits in its current term.
+4. **Static Cluster Membership (Raft §6)**:
+   Peer addresses are fixed at startup via `--peers`; dynamic membership changes (joint consensus) are not implemented.
+5. **Plaintext gRPC Transport**:
+   Inter-node and client gRPC connections use `insecure.NewCredentials()` without TLS or authentication.
