@@ -88,3 +88,29 @@ func TestKVStore_ConcurrentAccess(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestKVStore_SnapshotAndRestore(t *testing.T) {
+	s1 := NewKVStore()
+	s1.Put("a", "1")
+	s1.Put("b", "2")
+
+	data, err := s1.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot failed: %v", err)
+	}
+
+	s2 := NewKVStore()
+	s2.Put("stale", "x")
+	if err := s2.Restore(data); err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+
+	if _, found := s2.Get("stale"); found {
+		t.Fatalf("expected stale key to be cleared after Restore")
+	}
+	for k, want := range map[string]string{"a": "1", "b": "2"} {
+		if v, found := s2.Get(k); !found || v != want {
+			t.Fatalf("expected %s=%s, got %q (found=%v)", k, want, v, found)
+		}
+	}
+}

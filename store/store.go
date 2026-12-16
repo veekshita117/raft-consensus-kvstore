@@ -1,6 +1,9 @@
 package store
 
-import "sync"
+import (
+	"encoding/json"
+	"sync"
+)
 
 // KVStore represents a thread-safe in-memory key-value store.
 type KVStore struct {
@@ -42,4 +45,26 @@ func (s *KVStore) Delete(key string) bool {
 	}
 	delete(s.db, key)
 	return true
+}
+
+// Snapshot serializes a copy of the key-value map.
+func (s *KVStore) Snapshot() ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return json.Marshal(s.db)
+}
+
+// Restore replaces the key-value map with the contents of a snapshot.
+func (s *KVStore) Restore(data []byte) error {
+	var db map[string]string
+	if err := json.Unmarshal(data, &db); err != nil {
+		return err
+	}
+	if db == nil {
+		db = make(map[string]string)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db = db
+	return nil
 }
