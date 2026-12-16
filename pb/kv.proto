@@ -14,6 +14,8 @@ service KVStore {
 message PutRequest {
   string key = 1;
   string value = 2;
+  string client_id = 3;
+  int64 seq_num = 4;
 }
 
 message PutResponse {
@@ -33,6 +35,8 @@ message GetResponse {
 
 message DeleteRequest {
   string key = 1;
+  string client_id = 2;
+  int64 seq_num = 3;
 }
 
 message DeleteResponse {
@@ -44,6 +48,7 @@ message DeleteResponse {
 service RaftService {
   rpc RequestVote(RequestVoteArgs) returns (RequestVoteReply);
   rpc AppendEntries(AppendEntriesArgs) returns (AppendEntriesReply);
+  rpc InstallSnapshot(InstallSnapshotArgs) returns (InstallSnapshotReply);
 }
 
 message RequestVoteArgs {
@@ -78,4 +83,16 @@ message AppendEntriesReply {
   bool success = 2;
   int32 conflictTerm = 3;
   int32 conflictIndex = 4;
+}
+
+message InstallSnapshotArgs {
+  int32 term = 1;
+  int32 leaderId = 2;
+  int32 lastIncludedIndex = 3;
+  int32 lastIncludedTerm = 4;
+  bytes data = 5;
+}
+
+message InstallSnapshotReply {
+  int32 term = 1;
 }

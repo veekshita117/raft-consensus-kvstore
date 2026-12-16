@@ -25,6 +25,8 @@ type PutRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	ClientId      string                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	SeqNum        int64                  `protobuf:"varint,4,opt,name=seq_num,json=seqNum,proto3" json:"seq_num,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -71,6 +73,20 @@ func (x *PutRequest) GetValue() string {
 		return x.Value
 	}
 	return ""
+}
+
+func (x *PutRequest) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *PutRequest) GetSeqNum() int64 {
+	if x != nil {
+		return x.SeqNum
+	}
+	return 0
 }
 
 type PutResponse struct {
@@ -232,6 +248,8 @@ func (x *GetResponse) GetMessage() string {
 type DeleteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	ClientId      string                 `protobuf:"bytes,2,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	SeqNum        int64                  `protobuf:"varint,3,opt,name=seq_num,json=seqNum,proto3" json:"seq_num,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -271,6 +289,20 @@ func (x *DeleteRequest) GetKey() string {
 		return x.Key
 	}
 	return ""
+}
+
+func (x *DeleteRequest) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *DeleteRequest) GetSeqNum() int64 {
+	if x != nil {
+		return x.SeqNum
+	}
+	return 0
 }
 
 type DeleteResponse struct {
@@ -657,15 +689,137 @@ func (x *AppendEntriesReply) GetConflictIndex() int32 {
 	return 0
 }
 
+type InstallSnapshotArgs struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Term              int32                  `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	LeaderId          int32                  `protobuf:"varint,2,opt,name=leaderId,proto3" json:"leaderId,omitempty"`
+	LastIncludedIndex int32                  `protobuf:"varint,3,opt,name=lastIncludedIndex,proto3" json:"lastIncludedIndex,omitempty"`
+	LastIncludedTerm  int32                  `protobuf:"varint,4,opt,name=lastIncludedTerm,proto3" json:"lastIncludedTerm,omitempty"`
+	Data              []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *InstallSnapshotArgs) Reset() {
+	*x = InstallSnapshotArgs{}
+	mi := &file_pb_kv_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallSnapshotArgs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallSnapshotArgs) ProtoMessage() {}
+
+func (x *InstallSnapshotArgs) ProtoReflect() protoreflect.Message {
+	mi := &file_pb_kv_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallSnapshotArgs.ProtoReflect.Descriptor instead.
+func (*InstallSnapshotArgs) Descriptor() ([]byte, []int) {
+	return file_pb_kv_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *InstallSnapshotArgs) GetTerm() int32 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *InstallSnapshotArgs) GetLeaderId() int32 {
+	if x != nil {
+		return x.LeaderId
+	}
+	return 0
+}
+
+func (x *InstallSnapshotArgs) GetLastIncludedIndex() int32 {
+	if x != nil {
+		return x.LastIncludedIndex
+	}
+	return 0
+}
+
+func (x *InstallSnapshotArgs) GetLastIncludedTerm() int32 {
+	if x != nil {
+		return x.LastIncludedTerm
+	}
+	return 0
+}
+
+func (x *InstallSnapshotArgs) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type InstallSnapshotReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Term          int32                  `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InstallSnapshotReply) Reset() {
+	*x = InstallSnapshotReply{}
+	mi := &file_pb_kv_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallSnapshotReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallSnapshotReply) ProtoMessage() {}
+
+func (x *InstallSnapshotReply) ProtoReflect() protoreflect.Message {
+	mi := &file_pb_kv_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallSnapshotReply.ProtoReflect.Descriptor instead.
+func (*InstallSnapshotReply) Descriptor() ([]byte, []int) {
+	return file_pb_kv_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *InstallSnapshotReply) GetTerm() int32 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
 var File_pb_kv_proto protoreflect.FileDescriptor
 
 const file_pb_kv_proto_rawDesc = "" +
 	"\n" +
-	"\vpb/kv.proto\x12\akvstore\"4\n" +
+	"\vpb/kv.proto\x12\akvstore\"j\n" +
 	"\n" +
 	"PutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"A\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x1b\n" +
+	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x17\n" +
+	"\aseq_num\x18\x04 \x01(\x03R\x06seqNum\"A\n" +
 	"\vPutResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x1e\n" +
@@ -675,9 +829,11 @@ const file_pb_kv_proto_rawDesc = "" +
 	"\vGetResponse\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x12\x14\n" +
 	"\x05found\x18\x02 \x01(\bR\x05found\x12\x18\n" +
-	"\amessage\x18\x03 \x01(\tR\amessage\"!\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"W\n" +
 	"\rDeleteRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"D\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x1b\n" +
+	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12\x17\n" +
+	"\aseq_num\x18\x03 \x01(\x03R\x06seqNum\"D\n" +
 	"\x0eDeleteResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x8d\x01\n" +
@@ -704,14 +860,23 @@ const file_pb_kv_proto_rawDesc = "" +
 	"\x04term\x18\x01 \x01(\x05R\x04term\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12\"\n" +
 	"\fconflictTerm\x18\x03 \x01(\x05R\fconflictTerm\x12$\n" +
-	"\rconflictIndex\x18\x04 \x01(\x05R\rconflictIndex2\xa8\x01\n" +
+	"\rconflictIndex\x18\x04 \x01(\x05R\rconflictIndex\"\xb3\x01\n" +
+	"\x13InstallSnapshotArgs\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x05R\x04term\x12\x1a\n" +
+	"\bleaderId\x18\x02 \x01(\x05R\bleaderId\x12,\n" +
+	"\x11lastIncludedIndex\x18\x03 \x01(\x05R\x11lastIncludedIndex\x12*\n" +
+	"\x10lastIncludedTerm\x18\x04 \x01(\x05R\x10lastIncludedTerm\x12\x12\n" +
+	"\x04data\x18\x05 \x01(\fR\x04data\"*\n" +
+	"\x14InstallSnapshotReply\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x05R\x04term2\xa8\x01\n" +
 	"\aKVStore\x120\n" +
 	"\x03Put\x12\x13.kvstore.PutRequest\x1a\x14.kvstore.PutResponse\x120\n" +
 	"\x03Get\x12\x13.kvstore.GetRequest\x1a\x14.kvstore.GetResponse\x129\n" +
-	"\x06Delete\x12\x16.kvstore.DeleteRequest\x1a\x17.kvstore.DeleteResponse2\x9b\x01\n" +
+	"\x06Delete\x12\x16.kvstore.DeleteRequest\x1a\x17.kvstore.DeleteResponse2\xeb\x01\n" +
 	"\vRaftService\x12B\n" +
 	"\vRequestVote\x12\x18.kvstore.RequestVoteArgs\x1a\x19.kvstore.RequestVoteReply\x12H\n" +
-	"\rAppendEntries\x12\x1a.kvstore.AppendEntriesArgs\x1a\x1b.kvstore.AppendEntriesReplyB\x17Z\x15github.com/raft-kv/pbb\x06proto3"
+	"\rAppendEntries\x12\x1a.kvstore.AppendEntriesArgs\x1a\x1b.kvstore.AppendEntriesReply\x12N\n" +
+	"\x0fInstallSnapshot\x12\x1c.kvstore.InstallSnapshotArgs\x1a\x1d.kvstore.InstallSnapshotReplyB\x17Z\x15github.com/raft-kv/pbb\x06proto3"
 
 var (
 	file_pb_kv_proto_rawDescOnce sync.Once
@@ -725,19 +890,21 @@ func file_pb_kv_proto_rawDescGZIP() []byte {
 	return file_pb_kv_proto_rawDescData
 }
 
-var file_pb_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_pb_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_pb_kv_proto_goTypes = []any{
-	(*PutRequest)(nil),         // 0: kvstore.PutRequest
-	(*PutResponse)(nil),        // 1: kvstore.PutResponse
-	(*GetRequest)(nil),         // 2: kvstore.GetRequest
-	(*GetResponse)(nil),        // 3: kvstore.GetResponse
-	(*DeleteRequest)(nil),      // 4: kvstore.DeleteRequest
-	(*DeleteResponse)(nil),     // 5: kvstore.DeleteResponse
-	(*RequestVoteArgs)(nil),    // 6: kvstore.RequestVoteArgs
-	(*RequestVoteReply)(nil),   // 7: kvstore.RequestVoteReply
-	(*AppendEntriesArgs)(nil),  // 8: kvstore.AppendEntriesArgs
-	(*LogEntry)(nil),           // 9: kvstore.LogEntry
-	(*AppendEntriesReply)(nil), // 10: kvstore.AppendEntriesReply
+	(*PutRequest)(nil),           // 0: kvstore.PutRequest
+	(*PutResponse)(nil),          // 1: kvstore.PutResponse
+	(*GetRequest)(nil),           // 2: kvstore.GetRequest
+	(*GetResponse)(nil),          // 3: kvstore.GetResponse
+	(*DeleteRequest)(nil),        // 4: kvstore.DeleteRequest
+	(*DeleteResponse)(nil),       // 5: kvstore.DeleteResponse
+	(*RequestVoteArgs)(nil),      // 6: kvstore.RequestVoteArgs
+	(*RequestVoteReply)(nil),     // 7: kvstore.RequestVoteReply
+	(*AppendEntriesArgs)(nil),    // 8: kvstore.AppendEntriesArgs
+	(*LogEntry)(nil),             // 9: kvstore.LogEntry
+	(*AppendEntriesReply)(nil),   // 10: kvstore.AppendEntriesReply
+	(*InstallSnapshotArgs)(nil),  // 11: kvstore.InstallSnapshotArgs
+	(*InstallSnapshotReply)(nil), // 12: kvstore.InstallSnapshotReply
 }
 var file_pb_kv_proto_depIdxs = []int32{
 	9,  // 0: kvstore.AppendEntriesArgs.entries:type_name -> kvstore.LogEntry
@@ -746,13 +913,15 @@ var file_pb_kv_proto_depIdxs = []int32{
 	4,  // 3: kvstore.KVStore.Delete:input_type -> kvstore.DeleteRequest
 	6,  // 4: kvstore.RaftService.RequestVote:input_type -> kvstore.RequestVoteArgs
 	8,  // 5: kvstore.RaftService.AppendEntries:input_type -> kvstore.AppendEntriesArgs
-	1,  // 6: kvstore.KVStore.Put:output_type -> kvstore.PutResponse
-	3,  // 7: kvstore.KVStore.Get:output_type -> kvstore.GetResponse
-	5,  // 8: kvstore.KVStore.Delete:output_type -> kvstore.DeleteResponse
-	7,  // 9: kvstore.RaftService.RequestVote:output_type -> kvstore.RequestVoteReply
-	10, // 10: kvstore.RaftService.AppendEntries:output_type -> kvstore.AppendEntriesReply
-	6,  // [6:11] is the sub-list for method output_type
-	1,  // [1:6] is the sub-list for method input_type
+	11, // 6: kvstore.RaftService.InstallSnapshot:input_type -> kvstore.InstallSnapshotArgs
+	1,  // 7: kvstore.KVStore.Put:output_type -> kvstore.PutResponse
+	3,  // 8: kvstore.KVStore.Get:output_type -> kvstore.GetResponse
+	5,  // 9: kvstore.KVStore.Delete:output_type -> kvstore.DeleteResponse
+	7,  // 10: kvstore.RaftService.RequestVote:output_type -> kvstore.RequestVoteReply
+	10, // 11: kvstore.RaftService.AppendEntries:output_type -> kvstore.AppendEntriesReply
+	12, // 12: kvstore.RaftService.InstallSnapshot:output_type -> kvstore.InstallSnapshotReply
+	7,  // [7:13] is the sub-list for method output_type
+	1,  // [1:7] is the sub-list for method input_type
 	1,  // [1:1] is the sub-list for extension type_name
 	1,  // [1:1] is the sub-list for extension extendee
 	0,  // [0:1] is the sub-list for field type_name
@@ -769,7 +938,7 @@ func file_pb_kv_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pb_kv_proto_rawDesc), len(file_pb_kv_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
